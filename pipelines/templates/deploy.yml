@@ -1,0 +1,155 @@
+# One environment: a saved plan, one approval, and then everything the approval covers.
+# The approval sits on the Azure DevOps environment, and is asked for once per stage.
+parameters:
+  - name: env
+    type: string
+  - name: schedules
+    type: boolean
+  - name: dependsOn
+    type: string
+
+stages:
+  - stage: Plan_${{ parameters.env }}
+    displayName: Plan ${{ parameters.env }}
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: plan
+        steps:
+          - template: tools.yml
+            parameters: { terraform: true }
+          - template: azure.yml
+            parameters:
+              displayName: Terraform plan
+              script: pipelines/scripts/terraform.sh plan ${{ parameters.env }} "$(Agent.TempDirectory)/plan"
+          # A plan can contain sensitive values. Limit who can read the pipeline, and keep runs briefly.
+          - publish: $(Agent.TempDirectory)/plan
+            artifact: plan-${{ parameters.env }}
+
+  - stage: Deploy_${{ parameters.env }}
+    displayName: Deploy ${{ parameters.env }}
+    dependsOn: Plan_${{ parameters.env }}
+    lockBehavior: sequential
+    jobs:
+      - deployment: infrastructure
+        environment: lakehouse-${{ parameters.env }}
+        timeoutInMinutes: 90
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - template: tools.yml
+                  parameters: { terraform: true }
+                - template: azure.yml
+                  parameters:
+                    displayName: Apply the reviewed plan
+                    script: pipelines/scripts/terraform.sh apply ${{ parameters.env }} "$(Pipeline.Workspace)/plan-${{ parameters.env }}"
+                - publish: $(Pipeline.Workspace)/plan-${{ parameters.env }}/outputs.json
+                  artifact: outputs-${{ parameters.env }}
+
+      - deployment: data_factory
+        displayName: control tables and Data Factory
+        dependsOn: infrastructure
+        environment: lakehouse-${{ parameters.env }}
+        variables:
+          outputs: $(Pipeline.Workspace)/outputs-${{ parameters.env }}/outputs.json
+          template: $(Pipeline.Workspace)/data-factory
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - template: tools.yml
+                  parameters: { uv: true }
+                - template: azure.yml
+                  parameters:
+                    displayName: Deploy the control tables
+                    script: |
+                      out() { jq -r "$1" "$(outputs)"; }
+                      uv run --locked --no-dev control/deploy.py --server "$(out .sql_server)" --database "$(out .sql_database)" \
+                        --adf-identity "$(out .data_factory.identity_name)" --adf-client-id "$(out .data_factory.identity_client_id)"
+                      pipelines/scripts/adf-parameters.sh "$(outputs)" "$(template)" ${{ lower(parameters.schedules) }}
+                      echo "##vso[task.setvariable variable=resourceGroup]$(out .resource_group)"
+                      echo "##vso[task.setvariable variable=factory]$(out .data_factory.name)"
+                - task: AzurePowerShell@5
+                  displayName: Stop triggers
+                  inputs:
+                    azureSubscription: ${{ variables.serviceConnection }}
+                    azurePowerShellVersion: LatestVersion
+                    pwsh: true
+                    ScriptPath: $(template)/PrePostDeploymentScript.ps1
+                    ScriptArguments: >-
+                      -ArmTemplate "$(template)/ARMTemplateForFactory.json" -ArmTemplateParameters "$(template)/parameters.json"
+                      -ResourceGroupName "$(resourceGroup)" -DataFactoryName "$(factory)" -PreDeployment $true
+                - template: azure.yml
+                  parameters:
+                    displayName: Deploy the template
+                    script: |
+                      az deployment group create --name data-factory --resource-group "$(resourceGroup)" --output none \
+                        --template-file "$(template)/ARMTemplateForFactory.json" --parameters "@$(template)/parameters.json"
+                - task: AzurePowerShell@5
+                  displayName: Remove what is gone, start triggers
+                  inputs:
+                    azureSubscription: ${{ variables.serviceConnection }}
+                    azurePowerShellVersion: LatestVersion
+                    pwsh: true
+                    ScriptPath: $(template)/PrePostDeploymentScript.ps1
+                    ScriptArguments: >-
+                      -ArmTemplate "$(template)/ARMTemplateForFactory.json" -ArmTemplateParameters "$(template)/parameters.json"
+                      -ResourceGroupName "$(resourceGroup)" -DataFactoryName "$(factory)" -PreDeployment $false -DeleteDeployment $false
+
+      - deployment: databricks
+        displayName: Databricks bundle
+        dependsOn: infrastructure
+        environment: lakehouse-${{ parameters.env }}
+        variables:
+          outputs: $(Pipeline.Workspace)/outputs-${{ parameters.env }}/outputs.json
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - template: tools.yml
+                  parameters: { databricks: true, uv: true }
+                - template: azure.yml
+                  parameters:
+                    displayName: Validate and deploy the bundle
+                    script: |
+                      export DATABRICKS_HOST=$(jq -r .databricks_host "$(outputs)")
+                      export BUNDLE_VAR_landing_url=$(jq -r .landing_url "$(outputs)")
+                      cd databricks
+                      databricks bundle validate -t ${{ parameters.env }}
+                      databricks bundle deploy -t ${{ parameters.env }}
+                      databricks bundle summary -t ${{ parameters.env }} -o json | jq '{job_id: .resources.jobs.lakehouse.id}' \
+                        > "$(Agent.TempDirectory)/bundle.json"
+                    env:
+                      BUNDLE_VAR_job_principal: $(JOB_PRINCIPAL)
+                      BUNDLE_VAR_deploy_principal: $(DEPLOY_CLIENT_ID)
+                      BUNDLE_VAR_alert_email: $(ALERT_EMAIL)
+                - publish: $(Agent.TempDirectory)/bundle.json
+                  artifact: bundle-${{ parameters.env }}
+
+      - deployment: smoke_test
+        displayName: Smoke test
+        dependsOn: [data_factory, databricks]
+        environment: lakehouse-${{ parameters.env }}
+        timeoutInMinutes: 60
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - template: tools.yml
+                  parameters: { uv: true }
+                - template: azure.yml
+                  parameters:
+                    displayName: Load a batch and check it
+                    script: uv run --locked pytest tests/smoke -v --junitxml=smoke.xml
+                    env:
+                      SMOKE_OUTPUTS: $(Pipeline.Workspace)/outputs-${{ parameters.env }}/outputs.json
+                      SMOKE_BUNDLE: $(Pipeline.Workspace)/bundle-${{ parameters.env }}/bundle.json
+                      SMOKE_PRINCIPAL: $(SMOKE_PRINCIPAL)
+                - task: PublishTestResults@2
+                  condition: succeededOrFailed()
+                  inputs: { testResultsFiles: smoke.xml, testRunTitle: "Smoke ${{ parameters.env }}" }

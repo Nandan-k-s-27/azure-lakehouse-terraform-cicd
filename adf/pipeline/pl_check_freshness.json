@@ -1,0 +1,41 @@
+{
+  "name": "pl_check_freshness",
+  "properties": {
+    "description": "Fails with SOURCE_LATE when an enabled object is overdue. An alert watches for that code, and for this pipeline going quiet.",
+    "activities": [
+      {
+        "name": "GetLateObjects",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": { "timeout": "0.00:10:00", "retry": 5, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT COUNT(*) AS late_count, COALESCE(STRING_AGG(object_name, ', '), '') AS late_objects FROM ctl.v_late_object"
+          },
+          "dataset": { "referenceName": "ds_control_sql", "type": "DatasetReference" },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "IfAnyLate",
+        "type": "IfCondition",
+        "dependsOn": [{ "activity": "GetLateObjects", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": {
+          "expression": { "value": "@greater(activity('GetLateObjects').output.firstRow.late_count, 0)", "type": "Expression" },
+          "ifTrueActivities": [
+            {
+              "name": "RaiseLate",
+              "type": "Fail",
+              "dependsOn": [],
+              "typeProperties": {
+                "message": { "value": "@concat('SOURCE_LATE: ', activity('GetLateObjects').output.firstRow.late_objects)", "type": "Expression" },
+                "errorCode": "SOURCE_LATE"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

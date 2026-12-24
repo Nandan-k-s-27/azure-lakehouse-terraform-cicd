@@ -1,0 +1,36 @@
+# Runs a bash script signed in to Azure with a short-lived token. Works for Terraform, az, SQL and Databricks.
+parameters:
+  - name: displayName
+    type: string
+  - name: script
+    type: string
+  - name: env
+    type: object
+    default: {}
+
+steps:
+  - task: AzureCLI@2
+    displayName: ${{ parameters.displayName }}
+    inputs:
+      azureSubscription: ${{ variables.serviceConnection }}
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        ${{ parameters.script }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: $(DEPLOY_CLIENT_ID)
+      ARM_TENANT_ID: $(TENANT_ID)
+      ARM_SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
+      ARM_ADO_PIPELINE_SERVICE_CONNECTION_ID: $(SERVICE_CONNECTION_ID)
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+      SYSTEM_OIDCREQUESTURI: $(System.OidcRequestUri)
+      DATABRICKS_AUTH_TYPE: azure-cli
+      STATE_ACCOUNT: $(STATE_ACCOUNT)
+      TF_VAR_subscription_id: $(SUBSCRIPTION_ID)
+      TF_VAR_sql_admin_group: '{"name":"$(SQL_ADMIN_GROUP)","object_id":"$(SQL_ADMIN_GROUP_ID)"}'
+      TF_VAR_alert_email: $(ALERT_EMAIL)
+      TF_VAR_job_principal: $(JOB_PRINCIPAL)
+      TF_VAR_smoke_principal: $(SMOKE_PRINCIPAL)
+      ${{ insert }}: ${{ parameters.env }}

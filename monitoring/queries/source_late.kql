@@ -1,0 +1,12 @@
+// Two ways to be late: the check found an overdue source, or the check itself did not run.
+let late = ADFActivityRun
+    | where Status == "Failed" and ErrorMessage has "SOURCE_LATE"
+    | summarize arg_max(TimeGenerated, ErrorMessage)
+    | where isnotempty(ErrorMessage)
+    | project reason = ErrorMessage;
+let silent = ADFPipelineRun
+    | where PipelineName == "pl_check_freshness" and Status in ("Succeeded", "Failed")
+    | summarize runs = count()
+    | where runs == 0
+    | project reason = "pl_check_freshness has not run for a day. Check the triggers.";
+union late, silent

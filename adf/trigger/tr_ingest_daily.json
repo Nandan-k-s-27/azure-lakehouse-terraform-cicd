@@ -1,0 +1,18 @@
+{
+  "name": "tr_ingest_daily",
+  "properties": {
+    "description": "Daily load",
+    "runtimeState": "Started",
+    "pipelines": [{ "pipelineReference": { "referenceName": "pl_ingest", "type": "PipelineReference" } }],
+    "type": "ScheduleTrigger",
+    "typeProperties": {
+      "recurrence": {
+        "frequency": "Day",
+        "interval": 1,
+        "startTime": "2026-01-01T00:00:00Z",
+        "timeZone": "UTC",
+        "schedule": { "hours": [2], "minutes": [0] }
+      }
+    }
+  }
+}

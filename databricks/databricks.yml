@@ -1,0 +1,55 @@
+bundle:
+  name: lakehouse
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for this target
+  landing_url:
+    description: Address of the landing container. Output landing_url of the workspace stack
+  job_principal:
+    description: Application id of the service principal that runs the job
+  deploy_principal:
+    description: Application id of the service principal that deploys prod
+    default: ""
+  alert_email:
+    description: Address that hears about failed runs
+
+artifacts:
+  lakehouse:
+    type: whl
+    build: uv build --wheel
+    path: .
+    # A new version number per deployment, or a cached install could keep running the old code.
+    dynamic_version: true
+
+# Jobs run as a service principal in dev too, so dev proves the same permissions as prod.
+run_as:
+  service_principal_name: ${var.job_principal}
+
+permissions:
+  - service_principal_name: ${var.job_principal}
+    level: CAN_RUN
+  - group_name: lakehouse-engineers
+    level: CAN_VIEW
+
+targets:
+  # Prefixes names with yours and pauses the trigger, so two people can deploy side by side.
+  dev:
+    mode: development
+    default: true
+    variables:
+      catalog: lakehouse_dev
+
+  # One fixed path, so there is only ever one copy of prod.
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${var.deploy_principal}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: lakehouse_prod
+    permissions:
+      - service_principal_name: ${var.deploy_principal}
+        level: CAN_MANAGE

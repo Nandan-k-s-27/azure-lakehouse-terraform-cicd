@@ -1,0 +1,9 @@
+{
+  "name": "ds_source_sql",
+  "properties": {
+    "type": "AzureSqlTable",
+    "linkedServiceName": { "referenceName": "ls_source_sql", "type": "LinkedServiceReference" },
+    "schema": [],
+    "typeProperties": {}
+  }
+}

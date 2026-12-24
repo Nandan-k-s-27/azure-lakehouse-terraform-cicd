@@ -1,0 +1,137 @@
+{
+  "name": "pl_copy_object",
+  "properties": {
+    "description": "Copies one object. The watermark moves in CompleteRun, after the copy, or not at all.",
+    "parameters": {
+      "run_id": { "type": "string" },
+      "source_object_id": { "type": "int" },
+      "object_name": { "type": "string" },
+      "lag_minutes": { "type": "int" },
+      "overlap_minutes": { "type": "int" }
+    },
+    "activities": [
+      {
+        "name": "GetHighWatermark",
+        "description": "Fixed before the copy, and read from the source's own clock.",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": { "timeout": "0.00:10:00", "retry": 3, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "SELECT CONVERT(VARCHAR(23), DATEADD(MINUTE, -@{pipeline().parameters.lag_minutes}, SYSUTCDATETIME()), 126) AS high_watermark",
+              "type": "Expression"
+            }
+          },
+          "dataset": { "referenceName": "ds_source_sql", "type": "DatasetReference" },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "StartRun",
+        "type": "Lookup",
+        "dependsOn": [{ "activity": "GetHighWatermark", "dependencyConditions": ["Succeeded"] }],
+        "policy": { "timeout": "0.00:10:00", "retry": 3, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderStoredProcedureName": "[ctl].[start_run]",
+            "storedProcedureParameters": {
+              "run_id": { "type": "String", "value": { "value": "@pipeline().parameters.run_id", "type": "Expression" } },
+              "source_object_id": { "type": "Int32", "value": { "value": "@pipeline().parameters.source_object_id", "type": "Expression" } },
+              "high_watermark": { "type": "String", "value": { "value": "@activity('GetHighWatermark').output.firstRow.high_watermark", "type": "Expression" } },
+              "overlap_minutes": { "type": "Int32", "value": { "value": "@pipeline().parameters.overlap_minutes", "type": "Expression" } }
+            }
+          },
+          "dataset": { "referenceName": "ds_control_sql", "type": "DatasetReference" },
+          "firstRowOnly": true
+        }
+      },
+      {
+        "name": "CopyRows",
+        "description": "A retry overwrites the same file.",
+        "type": "Copy",
+        "dependsOn": [{ "activity": "StartRun", "dependencyConditions": ["Succeeded"] }],
+        "policy": { "timeout": "0.02:00:00", "retry": 1, "retryIntervalInSeconds": 60 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": { "value": "@activity('StartRun').output.firstRow.copy_query", "type": "Expression" },
+            "queryTimeout": "02:00:00",
+            "partitionOption": "None"
+          },
+          "sink": {
+            "type": "ParquetSink",
+            "storeSettings": { "type": "AzureBlobFSWriteSettings" },
+            "formatSettings": { "type": "ParquetWriteSettings" }
+          },
+          "enableStaging": false,
+          "dataIntegrationUnits": 2
+        },
+        "inputs": [{ "referenceName": "ds_source_sql", "type": "DatasetReference" }],
+        "outputs": [
+          {
+            "referenceName": "ds_landing_parquet",
+            "type": "DatasetReference",
+            "parameters": {
+              "folder": { "value": "@activity('StartRun').output.firstRow.landing_folder", "type": "Expression" }
+            }
+          }
+        ]
+      },
+      {
+        "name": "CompleteRun",
+        "description": "Compares rows read with rows written, then moves the watermark and closes the log in one transaction.",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [{ "activity": "CopyRows", "dependencyConditions": ["Succeeded"] }],
+        "policy": { "timeout": "0.00:10:00", "retry": 2, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "storedProcedureName": "[ctl].[complete_run]",
+          "storedProcedureParameters": {
+            "run_id": { "type": "String", "value": { "value": "@pipeline().parameters.run_id", "type": "Expression" } },
+            "source_object_id": { "type": "Int32", "value": { "value": "@pipeline().parameters.source_object_id", "type": "Expression" } },
+            "rows_read": { "type": "Int64", "value": { "value": "@activity('CopyRows').output.rowsRead", "type": "Expression" } },
+            "rows_written": { "type": "Int64", "value": { "value": "@activity('CopyRows').output.rowsCopied", "type": "Expression" } }
+          }
+        },
+        "linkedServiceName": { "referenceName": "ls_control_sql", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "LogFailure",
+        "description": "Skipped means an earlier activity failed, so this one handler covers them all. The first error in order is the cause.",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [{ "activity": "CompleteRun", "dependencyConditions": ["Failed", "Skipped"] }],
+        "policy": { "timeout": "0.00:10:00", "retry": 3, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "storedProcedureName": "[ctl].[fail_run]",
+          "storedProcedureParameters": {
+            "run_id": { "type": "String", "value": { "value": "@pipeline().parameters.run_id", "type": "Expression" } },
+            "source_object_id": { "type": "Int32", "value": { "value": "@pipeline().parameters.source_object_id", "type": "Expression" } },
+            "error_message": {
+              "type": "String",
+              "value": {
+                "value": "@coalesce(activity('GetHighWatermark')?.error?.message, activity('StartRun')?.error?.message, activity('CopyRows')?.error?.message, activity('CompleteRun')?.error?.message, 'Unknown error')",
+                "type": "Expression"
+              }
+            }
+          }
+        },
+        "linkedServiceName": { "referenceName": "ls_control_sql", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "RaiseFailure",
+        "description": "Without this, a handled error would leave the pipeline green.",
+        "type": "Fail",
+        "dependsOn": [{ "activity": "LogFailure", "dependencyConditions": ["Completed"] }],
+        "typeProperties": {
+          "message": {
+            "value": "@concat(pipeline().parameters.object_name, ': ', coalesce(activity('GetHighWatermark')?.error?.message, activity('StartRun')?.error?.message, activity('CopyRows')?.error?.message, activity('CompleteRun')?.error?.message, 'Unknown error'))",
+            "type": "Expression"
+          },
+          "errorCode": "OBJECT_FAILED"
+        }
+      }
+    ]
+  }
+}

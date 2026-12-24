@@ -1,0 +1,78 @@
+# Everything that can be checked without a cloud. Runs on every pull request.
+jobs:
+  - job: terraform
+    displayName: Terraform
+    steps:
+      - template: tools.yml
+        parameters: { terraform: true }
+      - script: |
+          set -euo pipefail
+          terraform fmt -check -recursive infra
+          for stack in platform workspace; do
+            terraform -chdir=infra/$stack init -backend=false -lockfile=readonly
+            terraform -chdir=infra/$stack validate
+            terraform -chdir=infra/$stack test
+          done
+        displayName: Format, validate and test
+      - script: |
+          set -euo pipefail
+          curl -fsSL -o tflint.zip https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip
+          unzip -oq tflint.zip -d "$(Agent.TempDirectory)" && rm tflint.zip
+          cd infra
+          "$(Agent.TempDirectory)/tflint" --init
+          "$(Agent.TempDirectory)/tflint" --recursive --config "$PWD/.tflint.hcl"
+        displayName: TFLint
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN_READONLY) # Optional. Avoids the anonymous download limit.
+      - script: |
+          python -m pip install --quiet checkov==3.4.15
+          checkov --directory infra --config-file .checkov.yaml
+        displayName: Checkov
+
+  - job: data_factory
+    displayName: Data Factory and control tables
+    steps:
+      - task: NodeTool@0
+        inputs: { versionSpec: 20.x }
+      - script: |
+          set -euo pipefail
+          npm ci
+          # The build only reads the shape of this id. The real factory name is set when it is deployed.
+          factory=/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/build/providers/Microsoft.DataFactory/factories/build
+          npm run build validate "$PWD" "$factory"
+          npm run build export "$PWD" "$factory" ArmTemplate
+        displayName: Validate and build the template
+        workingDirectory: adf
+      - publish: adf/ArmTemplate
+        artifact: data-factory
+      - template: tools.yml
+        parameters: { uv: true }
+      - script: |
+          set -euo pipefail
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          docker compose up --detach --wait
+          uv run pytest -n auto --junitxml=results.xml
+        displayName: Run the pipelines against SQL Server
+      - task: PublishTestResults@2
+        condition: succeededOrFailed()
+        inputs: { testResultsFiles: results.xml, testRunTitle: Data Factory }
+
+  - job: databricks
+    displayName: Databricks
+    steps:
+      - task: JavaToolInstaller@0
+        inputs: { versionSpec: "17", jdkArchitectureOption: x64, jdkSourceOption: PreInstalled }
+      - template: tools.yml
+        parameters: { uv: true }
+      - script: |
+          set -euo pipefail
+          uv sync --locked
+          uv run pytest --junitxml=results.xml
+          uv build --wheel
+        displayName: Test and build the wheel
+        workingDirectory: databricks
+      - task: PublishTestResults@2
+        condition: succeededOrFailed()
+        inputs: { testResultsFiles: databricks/results.xml, testRunTitle: Databricks }

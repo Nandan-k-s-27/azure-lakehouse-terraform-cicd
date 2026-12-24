@@ -1,0 +1,36 @@
+# Pull request: validate. Merge to main: dev by itself, then prod after one approval.
+trigger:
+  branches:
+    include: [main]
+  paths:
+    exclude: [docs, README.md]
+
+# For GitHub. In Azure Repos, a build validation policy on main does the same.
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  - group: lakehouse # Filled by infra/bootstrap/bootstrap.sh. It holds ids, and no secrets.
+  - name: serviceConnection # A name in plain sight, because it has to be known before the run starts.
+    value: azure-lakehouse
+
+stages:
+  - stage: Validate
+    jobs:
+      - template: templates/validate.yml
+
+  - template: templates/deploy.yml
+    parameters:
+      env: dev
+      schedules: false
+      dependsOn: Validate
+
+  - template: templates/deploy.yml
+    parameters:
+      env: prod
+      schedules: true
+      dependsOn: Deploy_dev

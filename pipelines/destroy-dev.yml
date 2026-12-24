@@ -1,0 +1,34 @@
+# Removes dev every night, so nothing bills while nobody is looking. The next merge to main brings it back.
+trigger: none
+pr: none
+
+schedules:
+  - cron: "30 18 * * *" # UTC, which is midnight in India.
+    displayName: Nightly
+    branches:
+      include: [main]
+    always: true
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  - group: lakehouse
+  - name: serviceConnection
+    value: azure-lakehouse
+
+jobs:
+  - deployment: destroy
+    environment: lakehouse-dev
+    timeoutInMinutes: 90
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - checkout: self
+            - template: templates/tools.yml
+              parameters: { terraform: true }
+            - template: templates/azure.yml
+              parameters:
+                displayName: Terraform destroy
+                script: pipelines/scripts/terraform.sh destroy dev

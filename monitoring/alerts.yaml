@@ -1,0 +1,20 @@
+# One entry per file in queries/. An alert fires when its query returns any row.
+# needs_schedule: the alert expects regular runs, so it is off where triggers are off.
+pipeline_failed:
+  description: A Data Factory activity failed. Start at docs/runbook.md, "A pipeline failed".
+  severity: 1
+  frequency: PT15M
+  window: PT30M
+  needs_schedule: false
+source_late:
+  description: An enabled source is overdue, or the freshness check itself has stopped running.
+  severity: 2
+  frequency: PT1H
+  window: P1D
+  needs_schedule: true
+row_mismatch:
+  description: A copy wrote a different number of rows than it read. The watermark did not move.
+  severity: 1
+  frequency: PT15M
+  window: PT30M
+  needs_schedule: false

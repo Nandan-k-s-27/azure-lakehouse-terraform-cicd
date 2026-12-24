@@ -1,0 +1,31 @@
+# Command line tools at the versions this repository was tested with.
+parameters:
+  - name: terraform
+    type: boolean
+    default: false
+  - name: databricks
+    type: boolean
+    default: false
+  - name: uv
+    type: boolean
+    default: false
+
+steps:
+  - ${{ if parameters.terraform }}:
+      - task: TerraformInstaller@1
+        displayName: Install Terraform
+        inputs:
+          terraformVersion: 1.17.3
+  - ${{ if parameters.uv }}:
+      - script: python -m pip install --quiet uv==0.13.12
+        displayName: Install uv
+  - ${{ if parameters.databricks }}:
+      - script: |
+          set -euo pipefail
+          version=1.33.0
+          curl -fsSL -o cli.zip "https://github.com/databricks/cli/releases/download/v$version/databricks_cli_${version}_linux_amd64.zip"
+          mkdir -p "$(Agent.ToolsDirectory)/databricks"
+          unzip -oq cli.zip -d "$(Agent.ToolsDirectory)/databricks" && rm cli.zip
+          echo "##vso[task.prependpath]$(Agent.ToolsDirectory)/databricks"
+        displayName: Install the Databricks CLI
+        workingDirectory: $(Agent.TempDirectory)

@@ -1,0 +1,100 @@
+{
+  "name": "pl_ingest",
+  "properties": {
+    "description": "Copies every enabled row of ctl.source_object, then publishes a manifest of what succeeded.",
+    "concurrency": 1,
+    "parameters": {
+      "lag_minutes": { "type": "int", "defaultValue": 5 },
+      "overlap_minutes": { "type": "int", "defaultValue": 10 }
+    },
+    "activities": [
+      {
+        "name": "GetObjects",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": { "timeout": "0.00:10:00", "retry": 5, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": "SELECT source_object_id, CONCAT(source_system, '.', source_schema, '.', source_table) AS object_name FROM ctl.source_object WHERE is_enabled = 1 ORDER BY source_object_id"
+          },
+          "dataset": { "referenceName": "ds_control_sql", "type": "DatasetReference" },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "ForEachObject",
+        "type": "ForEach",
+        "dependsOn": [{ "activity": "GetObjects", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": {
+          "items": { "value": "@activity('GetObjects').output.value", "type": "Expression" },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "CopyObject",
+              "type": "ExecutePipeline",
+              "dependsOn": [],
+              "typeProperties": {
+                "pipeline": { "referenceName": "pl_copy_object", "type": "PipelineReference" },
+                "waitOnCompletion": true,
+                "parameters": {
+                  "run_id": { "value": "@pipeline().RunId", "type": "Expression" },
+                  "source_object_id": { "value": "@item().source_object_id", "type": "Expression" },
+                  "object_name": { "value": "@item().object_name", "type": "Expression" },
+                  "lag_minutes": { "value": "@pipeline().parameters.lag_minutes", "type": "Expression" },
+                  "overlap_minutes": { "value": "@pipeline().parameters.overlap_minutes", "type": "Expression" }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "PublishManifest",
+        "description": "Runs even when an object failed, so one bad source does not hold back the others.",
+        "type": "Copy",
+        "dependsOn": [{ "activity": "ForEachObject", "dependencyConditions": ["Completed"] }],
+        "policy": { "timeout": "0.00:10:00", "retry": 3, "retryIntervalInSeconds": 30 },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderStoredProcedureName": "[ctl].[get_manifest]",
+            "storedProcedureParameters": {
+              "run_id": { "type": "String", "value": { "value": "@pipeline().RunId", "type": "Expression" } }
+            },
+            "partitionOption": "None"
+          },
+          "sink": {
+            "type": "JsonSink",
+            "storeSettings": { "type": "AzureBlobFSWriteSettings" },
+            "formatSettings": { "type": "JsonWriteSettings", "filePattern": "setOfObjects" }
+          },
+          "enableStaging": false,
+          "dataIntegrationUnits": 2
+        },
+        "inputs": [{ "referenceName": "ds_control_sql", "type": "DatasetReference" }],
+        "outputs": [
+          {
+            "referenceName": "ds_manifest_json",
+            "type": "DatasetReference",
+            "parameters": { "run_id": { "value": "@pipeline().RunId", "type": "Expression" } }
+          }
+        ]
+      },
+      {
+        "name": "RaiseFailure",
+        "description": "Without this, a published manifest would hide a failed object.",
+        "type": "Fail",
+        "dependsOn": [
+          { "activity": "ForEachObject", "dependencyConditions": ["Failed"] },
+          { "activity": "PublishManifest", "dependencyConditions": ["Completed"] }
+        ],
+        "typeProperties": {
+          "message": "At least one object failed. See ctl.run_log for the reason.",
+          "errorCode": "INGEST_FAILED"
+        }
+      }
+    ]
+  }
+}

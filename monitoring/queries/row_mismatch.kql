@@ -1,0 +1,4 @@
+// ctl.complete_run raises this code. Row counts are not reliably present in the activity output log.
+ADFActivityRun
+| where Status == "Failed" and ActivityName == "CompleteRun" and ErrorMessage has "ROW_MISMATCH"
+| project TimeGenerated, PipelineRunId, ErrorMessage

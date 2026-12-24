@@ -1,0 +1,11 @@
+{
+  "name": "ls_key_vault",
+  "properties": {
+    "description": "For sources that only accept a password. Nothing uses it yet.",
+    "type": "AzureKeyVault",
+    "typeProperties": {
+      "baseUrl": "https://placeholder.vault.azure.net/",
+      "credential": { "referenceName": "cr_adf_identity", "type": "CredentialReference" }
+    }
+  }
+}

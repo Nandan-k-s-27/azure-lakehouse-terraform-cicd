@@ -1,0 +1,9 @@
+{
+  "name": "ds_control_sql",
+  "properties": {
+    "type": "AzureSqlTable",
+    "linkedServiceName": { "referenceName": "ls_control_sql", "type": "LinkedServiceReference" },
+    "schema": [],
+    "typeProperties": {}
+  }
+}

@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+# Terraform. Lock files are committed, plans and state never are.
+.terraform/
+*.tfplan
+*.tfstate
+*.tfstate.*
+# Data Factory build output
+adf/node_modules/
+adf/ArmTemplate/
+adf/downloads/
+# Databricks bundle
+.databricks/
+# Local settings
+.env
+infra/bootstrap/bootstrap.env

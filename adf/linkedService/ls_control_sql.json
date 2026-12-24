@@ -1,0 +1,15 @@
+{
+  "name": "ls_control_sql",
+  "properties": {
+    "description": "Control tables",
+    "type": "AzureSqlDatabase",
+    "typeProperties": {
+      "server": "placeholder.database.windows.net",
+      "database": "placeholder",
+      "encrypt": "mandatory",
+      "trustServerCertificate": false,
+      "authenticationType": "UserAssignedManagedIdentity",
+      "credential": { "referenceName": "cr_adf_identity", "type": "CredentialReference" }
+    }
+  }
+}

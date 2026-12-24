@@ -1,0 +1,18 @@
+{
+  "name": "ds_landing_parquet",
+  "properties": {
+    "type": "Parquet",
+    "linkedServiceName": { "referenceName": "ls_lake", "type": "LinkedServiceReference" },
+    "parameters": { "folder": { "type": "string" } },
+    "schema": [],
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobFSLocation",
+        "fileSystem": "landing",
+        "folderPath": { "value": "@dataset().folder", "type": "Expression" },
+        "fileName": "data.parquet"
+      },
+      "compressionCodec": "snappy"
+    }
+  }
+}

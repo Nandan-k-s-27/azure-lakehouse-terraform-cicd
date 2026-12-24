@@ -1,0 +1,6 @@
+// The first failure of each run. Fail activities only repeat it, and late sources have their own alert.
+ADFActivityRun
+| where Status == "Failed" and ActivityType !in ("Fail", "ExecutePipeline", "ForEach", "IfCondition")
+| summarize failures = count(), last_seen = max(TimeGenerated), example = take_any(ErrorMessage)
+    by PipelineName, ActivityName, ErrorCode
+| order by failures desc

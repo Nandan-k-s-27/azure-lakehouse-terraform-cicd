@@ -1,0 +1,10 @@
+{
+  "Microsoft.DataFactory/factories/credentials": {
+    "properties": { "typeProperties": { "resourceId": "=" } }
+  },
+  "Microsoft.DataFactory/factories/linkedServices": {
+    "AzureBlobFS": { "properties": { "typeProperties": { "url": "=" } } },
+    "AzureSqlDatabase": { "properties": { "typeProperties": { "server": "=", "database": "=" } } },
+    "AzureKeyVault": { "properties": { "typeProperties": { "baseUrl": "=" } } }
+  }
+}

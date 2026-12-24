@@ -1,0 +1,34 @@
+# Tools and tests for the whole repository. The Databricks package has its own project in databricks/.
+[project]
+name = "azure-lakehouse-terraform-cicd"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "azure-identity>=1.25",
+    "databricks-sdk==0.180.0",
+    "mssql-python==1.20.0",
+    "requests>=2.32",
+]
+
+[dependency-groups]
+dev = [
+    "pyarrow==27.0.0",
+    "pytest==9.2.0",
+    "pytest-xdist>=3.8",
+    "pyyaml>=6.0",
+    "ruff==0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+# tests/smoke needs a deployed platform, so it only runs when it is named.
+testpaths = ["tests/adf", "tests/repo"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["adf"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

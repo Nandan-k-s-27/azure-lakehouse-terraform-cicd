@@ -1,0 +1,16 @@
+{
+  "name": "ds_manifest_json",
+  "properties": {
+    "type": "Json",
+    "linkedServiceName": { "referenceName": "ls_lake", "type": "LinkedServiceReference" },
+    "parameters": { "run_id": { "type": "string" } },
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobFSLocation",
+        "fileSystem": "landing",
+        "folderPath": "manifests",
+        "fileName": { "value": "@concat(dataset().run_id, '.json')", "type": "Expression" }
+      }
+    }
+  }
+}

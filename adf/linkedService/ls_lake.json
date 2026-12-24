@@ -1,0 +1,10 @@
+{
+  "name": "ls_lake",
+  "properties": {
+    "type": "AzureBlobFS",
+    "typeProperties": {
+      "url": "https://placeholder.dfs.core.windows.net",
+      "credential": { "referenceName": "cr_adf_identity", "type": "CredentialReference" }
+    }
+  }
+}
