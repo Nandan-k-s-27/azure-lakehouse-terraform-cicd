@@ -79,7 +79,8 @@ condition="((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) 
  AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR ($(only Resource)))"
 
 has_role() { # has_role <role> <scope>
-  [[ $(az role assignment list --assignee "$deploy_object_id" --role "$1" --scope "$2" --query 'length(@)' -o tsv | clean) != 0 ]]
+  # A failed lookup prints nothing. That must not count as having the role.
+  [[ $(az role assignment list --assignee "$deploy_object_id" --role "$1" --scope "$2" --query 'length(@)' -o tsv | clean) == [1-9]* ]]
 }
 assign() { # assign <role> <scope> [more arguments]
   local role=$1 scope=$2
@@ -194,10 +195,15 @@ for env in dev prod; do
   if [[ -z $environment ]]; then
     jq -n --arg name "$NAME-$env" '{ name: $name }' >"$work/environment.json"
     environment=$(ado post "$ADO_PROJECT/_apis/distributedtask/environments?api-version=7.1" environment.json | jq -r .id | clean)
-    echo '{ "allPipelines": { "authorized": true } }' >"$work/authorize.json"
-    ado patch "$ADO_PROJECT/_apis/pipelines/pipelinepermissions/environment/$environment?api-version=7.1-preview.1" authorize.json >/dev/null
+  fi
+  echo '{ "allPipelines": { "authorized": true } }' >"$work/authorize.json"
+  ado patch "$ADO_PROJECT/_apis/pipelines/pipelinepermissions/environment/$environment?api-version=7.1-preview.1" authorize.json >/dev/null
 
-    if [[ $env == prod ]]; then
+  # Looked up by itself, so a run that stopped after creating the environment cannot leave prod without an approval.
+  if [[ $env == prod ]]; then
+    checks=$(ado get "$ADO_PROJECT/_apis/pipelines/checks/configurations?resourceType=environment&resourceId=$environment&api-version=7.1-preview.1")
+    approvals=$(jq '[.value[] | select(.type.name == "Approval")] | length' <<<"$checks" | clean)
+    if [[ $approvals == 0 ]]; then
       approver=$(az rest --resource "$ADO_RESOURCE" --method get --url "$ADO_URL/_apis/connectionData" --query authenticatedUser.id -o tsv | clean)
       # The type id is the built-in "Approval" check.
       jq -n --arg approver "$approver" --arg environment "$environment" '

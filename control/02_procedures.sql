@@ -124,7 +124,7 @@ BEGIN
     SET NOCOUNT ON;
 
     SELECT l.run_id,
-           LOWER(CONCAT(o.source_system, '_', o.source_table)) AS table_name,
+           o.table_name,
            o.load_type,
            o.watermark_column,
            o.primary_keys,

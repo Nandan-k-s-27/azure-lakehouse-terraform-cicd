@@ -1,5 +1,7 @@
 # Azure Lakehouse as Code
 
+[![CI](https://github.com/Nandan-k-s-27/azure-lakehouse-terraform-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/Nandan-k-s-27/azure-lakehouse-terraform-cicd/actions/workflows/ci.yml)
+
 A complete Azure lakehouse that one pipeline builds in an empty subscription and one command removes. It copies
 tables from Azure SQL through Data Factory and Databricks into a star schema, with a different set of readers for
 each layer.
@@ -50,6 +52,8 @@ gets measured then.
 | A row breaks a rule | It goes to quarantine with every reason. The last good version stays |
 | One source is broken | The others still load |
 | A full load arrives empty | Reported. Nothing is deleted |
+| A full load arrives without usable keys | Its rows go to quarantine. Nothing is deleted |
+| Two sources would share a table or a landing path | The control table refuses the second one |
 
 Most rows of this table are a test in [`tests/adf`](tests/adf/test_ingest.py) or
 [`databricks/tests`](databricks/tests/test_bronze_silver.py).
@@ -94,6 +98,7 @@ source/  control/   the demo source; the control tables and procedures
 databricks/         the job, its Python package and its tests
 monitoring/         alerts, each with its KQL query
 pipelines/          Azure DevOps delivery, and the nightly destroy of dev
+.github/            the same checks on GitHub, for every push and pull request
 tests/              local tests, and the smoke test for a deployed environment
 docs/               architecture, decisions, runbook, cost
 ```
@@ -112,3 +117,7 @@ docs/               architecture, decisions, runbook, cost
 - Private endpoints and a hub network, as described in [ADR 4](docs/adr/0004-public-endpoints.md).
 - Hard deletes in incremental sources. A watermark cannot see them; change tracking in the source can.
 - An incremental Gold, once the rebuild takes long enough to matter.
+
+## Licence
+
+[Apache License 2.0](LICENSE).

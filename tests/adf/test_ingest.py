@@ -207,3 +207,55 @@ def test_the_control_rows_promise_what_the_source_delivers(platform):
         delivered = landed(platform, run, name.removeprefix("shop_")).schema
         assert {field.name: SPARK_TYPES[str(field.type)] for field in delivered} == promised, name
         assert set(entry["primary_keys"].split(",")) <= promised.keys()
+
+
+ADD_SOURCE = """INSERT INTO ctl.source_object
+    (source_system, source_schema, source_table, load_type, primary_keys, landing_path, expected_schema, interval_minutes)
+    VALUES (?, ?, ?, 'FULL', 'id', ?, '[]', ?)"""
+
+
+@pytest.mark.parametrize(
+    ("row", "rule"),
+    [
+        (("shop", "crm", "customer", "crm/customer", 60), "uq_table_name"),  # Both would be silver.shop_customer.
+        (("crm", "crm", "lead", "shop/customer", 60), "uq_landing_path"),  # Both would write the same file.
+        (("crm", "crm", "lead", "crm/lead", 0), "ck_interval"),  # It would always be late.
+    ],
+)
+def test_control_rows_that_would_collide_are_refused(platform, row, rule):
+    with pytest.raises(Exception, match=rule):
+        platform.sql(ADD_SOURCE, *row)
+
+
+def test_freshness_check_can_name_very_many_late_sources(platform):
+    platform.sql("""INSERT INTO ctl.source_object (source_system, source_schema, source_table, load_type, primary_keys,
+            landing_path, expected_schema, created_at)
+        SELECT 'crm', 'crm', CONCAT(REPLICATE('x', 100), value), 'FULL', 'id', CONCAT('crm/', value), '[]', '2020-01-01'
+        FROM GENERATE_SERIES(1, 100)""")
+
+    late = platform.adf.run("pl_check_freshness")
+
+    assert late.error.startswith("SOURCE_LATE: ")
+    assert late.error.count("crm.crm.") == 100
+
+
+def test_a_deployment_script_cannot_fail_in_silence(platform, tmp_path):
+    import deploy
+
+    (tmp_path / "bad.sql").write_text("SELECT 1 AS fine; THROW 50000, 'the second statement failed', 1;")
+
+    with pytest.raises(Exception, match="the second statement failed"):
+        deploy.run_script(platform.connection, tmp_path / "bad.sql")
+
+
+def test_the_data_factory_user_follows_a_recreated_identity(platform):
+    import deploy
+
+    for client_id in ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"):
+        deploy.grant_identity(platform.connection, "id-adf-test", client_id)
+        deploy.grant_identity(platform.connection, "id-adf-test", client_id)
+
+        members = platform.sql("""SELECT CONVERT(UNIQUEIDENTIFIER, u.sid) FROM sys.database_role_members AS m
+            JOIN sys.database_principals AS u ON u.principal_id = m.member_principal_id
+            WHERE m.role_principal_id = DATABASE_PRINCIPAL_ID('ingest_runner')""")
+        assert [str(sid).lower() for (sid,) in members] == [client_id]

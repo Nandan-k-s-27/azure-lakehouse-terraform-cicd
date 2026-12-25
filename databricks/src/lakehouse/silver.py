@@ -1,7 +1,7 @@
 """Bronze to Silver: typed, checked and one row per key. Driven by expected_schema, with no code per table."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from pyspark.sql import Column, DataFrame, Row, SparkSession
 from pyspark.sql import functions as F
@@ -52,9 +52,8 @@ def load(spark: SparkSession, job_run_id: str) -> None:
 
 def _load_entry(spark: SparkSession, entry: Row, job_run_id: str) -> None:
     table = identifier(entry.table_name)
-    expected = [Expected(**column) for column in json.loads(entry.expected_schema)]
-    for column in expected:
-        identifier(column.name)
+    keys = [identifier(key.strip()) for key in entry.primary_keys.split(",")]
+    expected = read_contract(entry, keys)
 
     # Every write below replaces what an earlier attempt at this run left behind. When there is nothing to
     # write, there is nothing to replace either, because the same input always gives the same result.
@@ -81,7 +80,7 @@ def _load_entry(spark: SparkSession, entry: Row, job_run_id: str) -> None:
     # An empty full load is more likely a broken source than a shop that sold everything. Keep the rows.
     if not empty:
         _create_or_widen(spark, f"silver.{table}", expected)
-        _merge(spark, f"silver.{table}", checked, expected, entry)
+        _merge(spark, f"silver.{table}", checked, expected, keys, entry)
 
     counts = _rows(
         spark,
@@ -93,6 +92,23 @@ def _load_entry(spark: SparkSession, entry: Row, job_run_id: str) -> None:
     )
 
 
+def read_contract(entry: Row, keys: list[str]) -> list[Expected]:
+    """expected_schema, with every key column required: a row without a key matches nothing, so it would pile up."""
+    expected = [Expected(**column) for column in json.loads(entry.expected_schema)]
+    names = {identifier(column.name).lower() for column in expected}
+    needed = keys + ([entry.watermark_column] if entry.load_type == "INCREMENTAL" else [])
+    if absent := [name for name in needed if name.lower() not in names]:
+        raise ValueError(f"expected_schema does not describe {', '.join(absent)}")
+    key_names = {key.lower() for key in keys}
+    return [replace(c, nullable=False) if c.name.lower() in key_names else c for c in expected]
+
+
+def _plain(kind: str) -> str:
+    """One spelling per type, so that DECIMAL(10, 2) in a control row is not reported as drift."""
+    kind = "".join(kind.lower().split())
+    return {"integer": "int", "long": "bigint"}.get(kind, kind)
+
+
 def find_drift(expected: list[Expected], landed: dict[str, str]) -> list[Drift]:
     """Compare the promise in the control table with what arrived. Names are compared without case, as SQL does."""
     wanted = {c.name.lower(): c for c in expected}
@@ -102,7 +118,7 @@ def find_drift(expected: list[Expected], landed: dict[str, str]) -> list[Drift]:
     changed = [
         Drift(name, "type_changed", c.type, arrived[name])
         for name, c in wanted.items()
-        if name in arrived and arrived[name] != c.type
+        if name in arrived and _plain(arrived[name]) != _plain(c.type)
     ]
     return added + missing + changed
 
@@ -142,8 +158,9 @@ def _create_or_widen(spark: SparkSession, table: str, expected: list[Expected]) 
         spark.sql(f"ALTER TABLE {table} ADD COLUMNS ({', '.join(new)})")
 
 
-def _merge(spark: SparkSession, table: str, checked: DataFrame, expected: list[Expected], entry: Row) -> None:
-    keys = [identifier(key.strip()) for key in entry.primary_keys.split(",")]
+def _merge(
+    spark: SparkSession, table: str, checked: DataFrame, expected: list[Expected], keys: list[str], entry: Row
+) -> None:
     watermark = identifier(entry.watermark_column) if entry.load_type == "INCREMENTAL" else None
 
     # Rejected rows stay in the merge source. Without them, a full load would delete the last good
@@ -157,6 +174,13 @@ def _merge(spark: SparkSession, table: str, checked: DataFrame, expected: list[E
     )
     source.createOrReplaceTempView("merge_source")
 
+    # A full load deletes what it no longer contains. When a key cannot be read, nobody knows which row it was,
+    # and a renamed key column would empty the whole table. Then nothing is deleted until the source is fixed.
+    delete = entry.load_type == "FULL"
+    if delete and not checked.where(" OR ".join(f"{key} IS NULL" for key in keys)).isEmpty():
+        print(f"{entry.table_name}: some rows have no usable key, so nothing is deleted")
+        delete = False
+
     names = [c.name for c in expected] + ["_run_id", "_updated_at"]
     # Overlapping windows bring the same row twice, and a replay brings an old one.
     not_older = f"AND (t.{watermark} IS NULL OR s.{watermark} >= t.{watermark})" if watermark else ""
@@ -165,7 +189,7 @@ def _merge(spark: SparkSession, table: str, checked: DataFrame, expected: list[E
         ON {" AND ".join(f"t.{key} = s.{key}" for key in keys)}
         WHEN MATCHED AND s._ok {not_older} THEN UPDATE SET {", ".join(f"{n} = s.{n}" for n in names)}
         WHEN NOT MATCHED AND s._ok THEN INSERT ({", ".join(names)}) VALUES ({", ".join(f"s.{n}" for n in names)})
-        {"WHEN NOT MATCHED BY SOURCE THEN DELETE" if entry.load_type == "FULL" else ""}""")
+        {"WHEN NOT MATCHED BY SOURCE THEN DELETE" if delete else ""}""")
 
 
 def _rows(spark: SparkSession, rows: list[dict], fields: str) -> DataFrame:

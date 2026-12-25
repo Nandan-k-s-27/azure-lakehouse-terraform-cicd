@@ -67,6 +67,7 @@ Every step can be repeated. A run that dies anywhere is completed by the next on
 | A value that does not fit its type, a missing required value, a failed check | The row goes to `silver._quarantine` with every reason. The last good version stays in Silver |
 | A new column | Kept in Bronze, recorded in `silver._schema_drift`, and the job fails after publishing |
 | A missing or retyped column | The same, and rows that cannot be converted are quarantined |
+| A row without a usable key | Quarantined, even if the control row calls the key nullable. A full load that has one deletes nothing, because nobody can tell which row it was |
 | A full load with no rows | Reported. Silver keeps its rows, because an empty extract is more often a fault than a fact |
 
 `check` is run as Spark SQL. Whoever can write to `ctl.source_object` can therefore run expressions in the job.

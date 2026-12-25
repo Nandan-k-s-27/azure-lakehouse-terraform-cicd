@@ -47,6 +47,20 @@ def test_the_terraform_version_is_the_same_everywhere():
         assert f'required_version = "~> {version}"' in path.read_text(encoding="utf-8")
 
 
+def test_github_checks_with_the_same_tools_as_azure_devops():
+    azure = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "pipelines/templates").glob("*.yml"))
+    github = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    for azure_name, github_name in [
+        (r"terraformVersion: ", r"terraform_version: "),
+        (r"tflint/releases/download/v", r"tflint_version: v"),
+        (r"checkov==", r"checkov@"),
+        (r"uv==", r"{ version: "),
+    ]:
+        assert set(re.findall(azure_name + r"([\d.]+\d)", azure)) == set(
+            re.findall(github_name + r"([\d.]+\d)", github)
+        )
+
+
 def test_every_linked_file_exists():
     for page in [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]:
         for link in re.findall(r"\]\((?!https?://|#)([^)#]+)", page.read_text(encoding="utf-8")):

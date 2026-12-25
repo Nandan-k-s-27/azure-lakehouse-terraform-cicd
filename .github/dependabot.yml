@@ -1,0 +1,19 @@
+# One pull request a month for each kind of dependency. Versions that Azure DevOps also names, in
+# pipelines/templates, have to be raised there too; tests/repo/test_consistency.py says so when they differ.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: uv
+    directories: [/, /databricks]
+    schedule: { interval: monthly }
+    groups: { python: { patterns: ["*"] } }
+  - package-ecosystem: terraform
+    directories: [/infra/platform, /infra/workspace]
+    schedule: { interval: monthly }
+    groups: { providers: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /adf
+    schedule: { interval: monthly }

@@ -11,7 +11,7 @@
         "typeProperties": {
           "source": {
             "type": "AzureSqlSource",
-            "sqlReaderQuery": "SELECT COUNT(*) AS late_count, COALESCE(STRING_AGG(object_name, ', '), '') AS late_objects FROM ctl.v_late_object"
+            "sqlReaderQuery": "SELECT COUNT(*) AS late_count, COALESCE(STRING_AGG(CAST(object_name AS NVARCHAR(MAX)), ', '), '') AS late_objects FROM ctl.v_late_object"
           },
           "dataset": { "referenceName": "ds_control_sql", "type": "DatasetReference" },
           "firstRowOnly": true

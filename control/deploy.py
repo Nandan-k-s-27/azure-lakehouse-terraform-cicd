@@ -44,10 +44,18 @@ def connect(server: str, database: str, attempts: int = 8):
             time.sleep(10)
 
 
+def execute(connection, batch: str) -> None:
+    """Run a batch to its end. The driver reports an error only when its statement's result is reached."""
+    cursor = connection.cursor()
+    cursor.execute(batch)
+    while cursor.nextset():
+        pass
+
+
 def run_script(connection, path: Path) -> None:
     for batch in re.split(r"(?im)^\s*GO\s*$", path.read_text(encoding="utf-8")):
         if batch.strip():
-            connection.cursor().execute(batch)
+            execute(connection, batch)
 
 
 def grant_identity(connection, name: str, client_id: str) -> None:
@@ -55,10 +63,13 @@ def grant_identity(connection, name: str, client_id: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9-]+", name):
         raise ValueError(f"Unexpected identity name: {name}")
     sid = "0x" + uuid.UUID(client_id).bytes_le.hex()
-    connection.cursor().execute(f"""
+    execute(
+        connection,
+        f"""
         IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '{name}' AND sid <> {sid}) DROP USER [{name}];
         IF DATABASE_PRINCIPAL_ID('{name}') IS NULL CREATE USER [{name}] WITH SID = {sid}, TYPE = E;
-        ALTER ROLE ingest_runner ADD MEMBER [{name}];""")
+        ALTER ROLE ingest_runner ADD MEMBER [{name}];""",
+    )
 
 
 def main() -> None:
@@ -68,6 +79,8 @@ def main() -> None:
     parser.add_argument("--adf-identity")
     parser.add_argument("--adf-client-id")
     args = parser.parse_args()
+    if bool(args.adf_identity) != bool(args.adf_client_id):
+        parser.error("--adf-identity and --adf-client-id go together")
 
     connection = connect(args.server, args.database)
     for script in SCRIPTS:

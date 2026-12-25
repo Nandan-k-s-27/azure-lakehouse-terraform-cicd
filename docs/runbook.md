@@ -60,6 +60,7 @@ You get an email from the job. Good data has already been published. Open the la
 |---|---|---|
 | `bronze` | `the manifest promises ...` | The file changed after it was written. Run `pl_ingest` again. The old entry stays unfinished until landing expires, or until you delete `landing/manifests/<run_id>.json` |
 | `bronze` | cannot merge types | A source column changed its type. See the next section |
+| `silver` | `expected_schema does not describe ...` | The control row names a key or watermark column that its `expected_schema` leaves out. Correct the row and run `pl_ingest` again. The old entry stays unfinished until you delete its row from `bronze._load_log` and its manifest |
 | `report` | `LOAD_UNFINISHED` | An earlier task failed for that table. Its message has the cause |
 | `report` | `SCHEMA_DRIFT` | See the next section |
 
@@ -87,7 +88,8 @@ wrong, change `check` in the control row, then reload the object by setting `wat
 
 ## Add a source
 
-Insert one row in `ctl.source_object` and run `pl_ingest`. `control/demo_add_sources.sql` has two examples. Data
+Insert one row in `ctl.source_object` and run `pl_ingest`. `<source_system>_<source_table>` and `landing_path` must be
+unique, or two sources would overwrite each other; for a second schema, use another `source_system`. `control/demo_add_sources.sql` has two examples. Data
 Factory needs `SELECT` on the source schema; for `shop` it already has it.
 
 ## Failure drills

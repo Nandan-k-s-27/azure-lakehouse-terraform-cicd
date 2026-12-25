@@ -2,6 +2,7 @@
 name = "lakehouse"
 version = "0.1.0"
 description = "Bronze, Silver and Gold for the lakehouse job. Table-agnostic up to Silver."
+license = "Apache-2.0"
 requires-python = ">=3.12"
 # Spark and Delta come with the Databricks runtime, so the wheel must not bring its own.
 dependencies = []

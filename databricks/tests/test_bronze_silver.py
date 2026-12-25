@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 from lakehouse.names import LoadError, identifier
 from lakehouse.report import AttentionNeeded
+from lakehouse.silver import Drift, Expected, find_drift
 
 SCHEMA = "id int, city string, amount decimal(10,2), updated_at timestamp_ntz"
 EXPECTED = [
@@ -81,6 +82,48 @@ def test_a_full_load_removes_deleted_rows_but_keeps_the_last_good_version_of_a_b
     lake.run("bronze", "silver")
 
     assert cities(lake) == {1: "Surat", 2: "Kochi"}
+
+
+@pytest.mark.parametrize(
+    ("schema", "rows"),
+    [("key int, city string", [(1, "Surat")]), ("id int, city string", [(1, "Pune"), (None, "Kochi")])],
+    ids=["key column renamed", "one key lost"],
+)
+def test_a_full_load_without_usable_keys_deletes_nothing(lake, schema, rows):
+    lake.land("shop_t", "id int, city string", [(1, "Pune"), (2, "Kochi")], EXPECTED[:2], watermark=None)
+    lake.land("shop_t", schema, rows, EXPECTED[:2], watermark=None)
+
+    lake.run("bronze", "silver")
+
+    assert cities(lake) == {1: "Pune", 2: "Kochi"}
+    assert lake.rows("SELECT reasons FROM silver._quarantine") == [(["id: required"],)]
+
+
+def test_a_row_without_a_key_is_quarantined_even_if_the_contract_allows_it(lake):
+    relaxed = [{**EXPECTED[0], "nullable": True}, *EXPECTED[1:]]
+    for minute in (1, 2):
+        lake.land("shop_t", SCHEMA, [row(1, "Pune", 5, minute), row(None, "Agra", 5, minute)], relaxed)
+
+    lake.run("bronze", "silver")
+
+    assert cities(lake) == {1: "Pune"}
+    assert lake.rows("SELECT DISTINCT reasons FROM silver._quarantine") == [(["id: required"],)]
+
+
+def test_a_contract_that_forgets_the_key_is_named_in_the_error(lake):
+    lake.land("shop_t", SCHEMA, [row(1, "Pune", 5, 1)], EXPECTED[1:])
+    lake.run("bronze")
+
+    with pytest.raises(LoadError, match="expected_schema does not describe id"):
+        lake.run("silver")
+
+
+def test_another_spelling_of_a_type_is_not_drift():
+    expected = [Expected("a", "DECIMAL(10, 2)"), Expected("b", "integer"), Expected("c", "int")]
+
+    assert find_drift(expected, {"a": "decimal(10,2)", "b": "int", "c": "bigint"}) == [
+        Drift("c", "type_changed", "int", "bigint")
+    ]
 
 
 def test_an_empty_full_load_is_reported_and_deletes_nothing(lake):

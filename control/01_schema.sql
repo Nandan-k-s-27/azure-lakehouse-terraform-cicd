@@ -24,6 +24,18 @@ CREATE TABLE ctl.source_object (
 );
 GO
 
+-- The name in Bronze and Silver. Two sources with one name, or one landing path, would overwrite each other.
+IF COL_LENGTH('ctl.source_object', 'table_name') IS NULL
+ALTER TABLE ctl.source_object ADD table_name AS LOWER(CONCAT(source_system, '_', source_table));
+GO
+IF INDEXPROPERTY(OBJECT_ID('ctl.source_object'), 'uq_table_name', 'IndexID') IS NULL
+CREATE UNIQUE INDEX uq_table_name ON ctl.source_object (table_name);
+IF INDEXPROPERTY(OBJECT_ID('ctl.source_object'), 'uq_landing_path', 'IndexID') IS NULL
+CREATE UNIQUE INDEX uq_landing_path ON ctl.source_object (landing_path);
+IF OBJECT_ID('ctl.ck_interval') IS NULL
+ALTER TABLE ctl.source_object ADD CONSTRAINT ck_interval CHECK (interval_minutes > 0);
+GO
+
 IF OBJECT_ID('ctl.run_log') IS NULL
 CREATE TABLE ctl.run_log (
     run_id            NVARCHAR(64) NOT NULL,
