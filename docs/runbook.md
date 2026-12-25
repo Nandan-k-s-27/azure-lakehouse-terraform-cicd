@@ -115,6 +115,15 @@ pipelines/scripts/terraform.sh plan dev /tmp/plan
 
 The values are in the `lakehouse` variable group in Azure DevOps.
 
+## Raise a provider version
+
+The build agents run Linux and accept only providers whose checksum is in the lock file. A lock file written on
+Windows or macOS lacks them, and `validate` then fails on the agent. After changing a version, in each stack:
+
+```bash
+terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64
+```
+
 ## Remove everything
 
 ```bash

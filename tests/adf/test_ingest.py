@@ -248,14 +248,14 @@ def test_a_deployment_script_cannot_fail_in_silence(platform, tmp_path):
         deploy.run_script(platform.connection, tmp_path / "bad.sql")
 
 
-def test_the_data_factory_user_follows_a_recreated_identity(platform):
+def test_deploy_checks_the_identity_before_it_touches_the_database(monkeypatch):
+    """The grant itself uses TYPE = E, which only Azure SQL accepts. The smoke test covers it."""
     import deploy
 
-    for client_id in ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"):
-        deploy.grant_identity(platform.connection, "id-adf-test", client_id)
-        deploy.grant_identity(platform.connection, "id-adf-test", client_id)
+    with pytest.raises(ValueError, match="Unexpected identity name"):
+        deploy.grant_identity(None, "x]; DROP TABLE t; --", "11111111-1111-1111-1111-111111111111")
 
-        members = platform.sql("""SELECT CONVERT(UNIQUEIDENTIFIER, u.sid) FROM sys.database_role_members AS m
-            JOIN sys.database_principals AS u ON u.principal_id = m.member_principal_id
-            WHERE m.role_principal_id = DATABASE_PRINCIPAL_ID('ingest_runner')""")
-        assert [str(sid).lower() for (sid,) in members] == [client_id]
+    monkeypatch.setattr(deploy, "connect", lambda *_: pytest.fail("connected"))
+    monkeypatch.setattr("sys.argv", ["deploy.py", "--server", "s", "--database", "d", "--adf-identity", "id-adf"])
+    with pytest.raises(SystemExit):
+        deploy.main()

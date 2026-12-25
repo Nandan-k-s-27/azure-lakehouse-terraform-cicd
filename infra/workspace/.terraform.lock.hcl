@@ -6,6 +6,7 @@ provider "registry.terraform.io/databricks/databricks" {
   constraints = "~> 1.149"
   hashes = [
     "h1:0OcvPYlfLvh28Jx8JrYhdepPaWN3BbLxvI3nrm8t/O8=",
+    "h1:Xtm9YGc7f/P8+Z61QHz+vlQsOPKGJ1asI9dhmo67ZzI=",
     "zh:205285aa61ea5ed156b3d5f3af134fa5f5b58b9233ba296f4703426bf95379c4",
     "zh:3d49dc69872b8643592899e50349789d6e2a49ba80d27da517284c5c1f4bc316",
     "zh:560186c6b9a28b56049bcd633263334508f85f85ad4a86e77fd86c18cafd4d73",
