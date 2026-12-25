@@ -73,11 +73,11 @@ jobs:
           npm run build export "$PWD" "$factory" ArmTemplate
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { version: 0.13.12 }
+      - run: uv sync --locked
+      - name: Start SQL Server
+        run: docker compose up --detach --wait
       - name: Run the pipelines against SQL Server
-        run: |
-          uv sync --locked
-          docker compose up --detach --wait
-          uv run pytest -n auto
+        run: uv run --with pytest-github-actions-annotate-failures==0.4.3 pytest -n auto
 
   databricks:
     name: Databricks
